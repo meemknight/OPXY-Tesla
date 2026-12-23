@@ -1,7 +1,7 @@
 # Tesla
 
 An efficient, clean-room Open-XY recreation of the behavior of the original
-OP-1 Tesla synth engine. It is not affiliated with or endorsed by Teenage
+OP-1 VOltage synth engine. It is not affiliated with or endorsed by Teenage
 Engineering. It was designed from public manuals, demonstrations and user
 analysis, not from proprietary implementation code.
 
