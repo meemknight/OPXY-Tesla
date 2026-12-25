@@ -67,29 +67,44 @@ The host estimate printed by `test` cannot substitute for those measurements.
 
 ### Hardware CPU measurement
 
-On OP-XY OS 1.2.1, the SDK's `opxy-synth-c8-sweep-v1` diagnostic measured
-Tesla commit `a03e42c57f7e62440c3e76c41120946bade75145`. The median of three
-complete captures was **3.132677%** of the stock audio block budget at its
-heaviest setting (Crush 12.5%), below the recommended 3.5%. The midpoint was
-2.317845%, and the combined heaviest-control run was 2.384985%.
+Three OP-XY OS 1.2.1 captures measured Tesla at commit
+`a742ab1f927086dc28135d8f6a5070d337284fc8` with the SDK's
+`opxy-synth-c8-sweep-v1` benchmark. Each capture covered 74 workloads
+including the midpoint, 72 individual control settings and the combined run.
 
-This is a synthetic whole-voice test, including oscillator and filter; it is
-not a measurement of a full project, graphics, or maximum polyphony. Normal
-playing and the machine's device checklist still need separate validation.
+The highest median average was **3.068589%** of the audio block budget
+at Crush 25%. The highest single block across all three captures reached
+**3.247120%** at Crush 87.5%. Both are below Open-XY's recommended 3.5%.
+The midpoint median was 2.246128% and the combined median was 2.348363%.
+
+| Capture | Highest mean (Crush 25%) | Worst observed block | Peak setting |
+| --- | ---: | ---: | --- |
+| 1 | 3.068589% | 3.247120% | Crush 87.5% |
+| 2 | 3.068589% | 3.247120% | Crush 87.5% |
+| 3 | 3.068589% | 3.224231% | Crush 75.0% |
+
+The benchmark measures one synth voice, including the oscillator and filter.
+It excludes graphics and does not establish full-project CPU use or maximum
+polyphony. Normal playing and the device checklist need separate validation.
 
 For [catalog submission](https://github.com/etcetc000/open-xy/blob/staging/docs/catalog.md#submit-a-machine),
-the SDK-generated `cpu` record for the measured revision is:
+use the SDK-generated `cpu` object for this revision.
 
 ```json
 {
   "benchmark": "opxy-synth-c8-sweep-v1",
-  "commit": "a03e42c57f7e62440c3e76c41120946bade75145",
-  "firmware_sha256": "dbd5d39e8d93668b86ab925ae834b031bcae0443ecd279eab08be4253a02fbb7",
+  "commit": "a742ab1f927086dc28135d8f6a5070d337284fc8",
+  "firmware_sha256": "a1a1b1efdb6fd939e29f4e2f0baa350ae036b75cba28f3c8fd82ecbc9075f83f",
   "runs": 3,
-  "block_percent": 3.132677,
-  "midpoint_percent": 2.317845,
-  "combined_percent": 2.384985,
-  "worst_setting": {"control": 4, "label": "Crush", "value": 268435455}
+  "block_percent": 3.068589,
+  "peak_percent": 3.24712,
+  "midpoint_percent": 2.246128,
+  "combined_percent": 2.348363,
+  "worst_setting": {
+    "control": 4,
+    "label": "Crush",
+    "value": 536870911
+  }
 }
 ```
 
