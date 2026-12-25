@@ -4,7 +4,7 @@
 namespace tesla {
 inline void display_reset(DisplayState& state) { state.phase = 0; state.lfo_phase = 0; state.header.reset(); }
 
-// The display mirrors the oscillator control law: sine → saw → square. The
+// The display mirrors the oscillator control law: sine â†’ saw â†’ square. The
 // waveform scrolls slowly but its shape is always determined by its control.
 inline opxy::i32 waveform_y(opxy::i32 phase, opxy::u32 point, opxy::i32 shape,
                             opxy::i32 step, opxy::i32 crush) {
@@ -29,33 +29,49 @@ inline opxy::i32 waveform_y(opxy::i32 phase, opxy::u32 point, opxy::i32 shape,
     return wave / grid * grid;
 }
 
-// A thin closed ribbon is reliable on both display renderers.
-// `join_y` gives the right half the precise end height of the left half. Only
-// its first point is pinned, so Ground keeps its own height and shape rather
-// than being shifted outside the compact display frame.
-inline opxy::i32 waveform(Frame::path_type& path, opxy::i32 phase, opxy::i32 shape,
-                          opxy::i32 thickness, opxy::i32 step, opxy::i32 offset,
-                          opxy::i32 crush, opxy::i32 join_y, bool join) {
+// Each half is a closed ribbon centred on its own transform. Taper both
+// ends to the breakout pins and a shared midpoint, even while detuned.
+inline void waveform(Frame::path_type& path, opxy::i32 phase, opxy::i32 shape,
+                     opxy::i32 thickness, opxy::i32 step, opxy::i32 offset,
+                     opxy::i32 crush, opxy::i32 span, opxy::i32 lift = 0, bool right = false) {
     using namespace opxy::draw;
-    opxy::i32 y[32];
+    // sin(pi * i / 31)^0.38, mirrored across the half-wave.
+    static constexpr opxy::i32 envelope[16] = {
+        0, 429, 557, 647, 719, 779, 829, 873, 909, 940, 965, 985, 1000, 1012, 1020, 1024
+    };
+    opxy::u32 key = static_cast<opxy::u32>(span * 32 + thickness);
     for (opxy::u32 i = 0; i < 32; ++i) {
-        y[i] = waveform_y(phase, i, shape, step, crush) + offset;
+        const opxy::i32 x = (2 * static_cast<opxy::i32>(i) - 31) * span * unit / 62;
+        const opxy::i32 taper = envelope[i < 16 ? i : 31 - i];
+        // Spread raises the joined arc in a shallow parabola, fixed at both pins.
+        const opxy::i32 t = static_cast<opxy::i32>(right ? 31 - i : i);
+        const opxy::i32 rise = lift * t * (62 - t) / (31 * 31);
+        const opxy::i32 y = (waveform_y(phase, i, shape, step, crush) + offset) * taper - rise;
+        const opxy::i32 half = unit / 2 + (thickness - 1) * taper / 2;
+        path.points[i] = {x, y - half};
+        path.points[63 - i] = {x, y + half};
+        // Include the actual samples so idle parameter changes invalidate the outline.
+        key = key * 16777619u ^ static_cast<opxy::u32>(y);
     }
-    if (join) {
-        y[0] = join_y;
+    path.key = key ? key : 1u;
+}
+
+// The SVG stores two identical runs of 67 paths after the four currents
+// and eight header bars. Each winding moves as a lip, face and highlight.
+inline void tower(Frame& frame, opxy::u32 first, opxy::i32 dx, opxy::i32 fan, bool held) {
+    using namespace opxy::draw;
+    for (opxy::u32 part = 0; part < 67; ++part) {
+        if (part >= 65 && !held) {
+            hide(frame, first + part);
+            continue;
+        }
+        opxy::i32 dy = 0;
+        if (part >= 20 && part < 41) {
+            const opxy::i32 turn = static_cast<opxy::i32>((part - 20) / 3) - 3;
+            dy = turn * (fan >> 19); // up to four additional pixels per turn
+        }
+        place(frame, first + part, dx * unit, dy, unit, 0, Paint::keep);
     }
-    for (opxy::u32 i = 0; i < 32; ++i) {
-        path.points[i].x = (-60 + static_cast<opxy::i32>(i) * 4) * unit;
-        path.points[i].y = y[i] * unit;
-    }
-    for (opxy::u32 i = 0; i < 32; ++i) {
-        const opxy::u32 source = 31u - i;
-        path.points[32u + i].x = (-60 + static_cast<opxy::i32>(source) * 4) * unit;
-        path.points[32u + i].y = (y[source] + thickness) * unit;
-    }
-    // Parameter turns can redraw while reduced motion holds phase still.
-    path.key = static_cast<opxy::u32>(phase) * 17u + static_cast<opxy::u32>(shape >> 15) + 1u;
-    return y[31];
 }
 
 inline opxy::i32 tone_zone_amount(opxy::i32 distance) {
@@ -97,9 +113,10 @@ inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Fr
         header_amount(values[i], header_capacity, input.slots()[i]);
     tone_caption(values[2], header_capacity, input.slots()[2]);
     const opxy::u8 pages[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}};
-    page_header(state.header, input, frame, titles, values, 22, pages);
+    page_header(state.header, input, frame, titles, values, 4, pages);
 
-    const bool held = input.heldNotes().valueOr(opxy::draw::notes_unavailable) > 0 && input.heldNotes().valueOr(opxy::draw::notes_unavailable) <= 128;
+    const auto notes = input.heldNotes().valueOr(0);
+    const bool held = notes > 0 && notes <= 128;
     if (!input.reducedMotion() && held)
         state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed(), 0, 102)) * 4u) % 3600u;
 
@@ -117,71 +134,28 @@ inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Fr
     const opxy::i32 lfo_angle = static_cast<opxy::i32>((static_cast<opxy::i64>(state.lfo_phase) * 3600u) >> 32);
     const opxy::i32 lfo_level = lfo_rate ? (sine(lfo_angle) + unit) / 2 : 0;
     const opxy::i32 color_motion = (lfo_level * (input.slots()[7] >> 21)) / 1024;
-    const opxy::u32 left_shade = color_motion >= 320 ? 8 : color_motion >= 64 ? 7 : 1;
-    const opxy::u32 right_shade = color_motion >= 320 ? 8 : color_motion >= 64 ? 9 : 2;
+    const opxy::u32 left_shade = color_motion >= 320 ? 7 : 8;
+    const opxy::u32 right_shade = color_motion >= 320 ? 7 : color_motion >= 64 ? 9 : 2;
 
+    // Filter translates each complete resonator by +/-23 px. Only the
+    // horizontal span of the wave follows it, never its height or thickness.
+    const opxy::i32 dx = 23 - ((input.slots()[2] >> 16) * 46 + 16383) / 32767;
+    const opxy::i32 span = 88 - dx;
     const opxy::i32 phase = static_cast<opxy::i32>(state.phase);
-    // The left scope is Ampere and the right scope is Ground. The right edge
-    // starts at Ampere's centre endpoint, making one continuous electric arc.
     const opxy::i32 crush = input.slots()[4];
-    const opxy::i32 spread = input.slots()[5];
-    // Spread widens the two-edge electrical ribbon itself: at high values the
-    // upper and lower trace lines visibly separate, like an ensemble current.
-    // 4 px at zero, exactly 24 px at maximum Spread.
-    const opxy::i32 primary_thickness = 4 + (spread >> 26) * 20 / 31;
-    const opxy::i32 primary_join = waveform(frame.paths[0], phase, input.slots()[0],
-                                             primary_thickness, 120, 0, crush, 0, false);
-    waveform(frame.paths[1], phase, input.slots()[1], primary_thickness, 120, 0,
-             crush, primary_join, true);
-    // Ground's second oscillator sits beneath the main current. Its cycle
-    // length halves and its vertical separation increases toward octave-down.
-    const opxy::i32 secondary_step = 120 - (input.slots()[3] >> 25);
-    const opxy::i32 secondary_offset = 8 + (input.slots()[3] >> 27);
-    const opxy::i32 secondary_thickness = 2;
-    const opxy::i32 secondary_join = waveform(frame.paths[2], phase, input.slots()[1],
-                                               secondary_thickness, secondary_step, secondary_offset,
-                                               crush, 0, false);
-    waveform(frame.paths[3], phase, input.slots()[1], secondary_thickness, secondary_step,
-             secondary_offset, crush, secondary_join, true);
-    // Blue Ampere and gold Ground meet at the centre with a shared endpoint.
-    // Filter also sets their separation: a low setting pulls the coils close;
-    // the raw midpoint is neutral; the noisy end sends them further apart.
-    // Keep the filter gesture readable without letting the coils dominate the
-    // screen: its end-to-end travel is now 60 pixels, centred at raw.
-    const opxy::i32 coil_offset = 30 - (input.slots()[2] >> 24) * 60 / 127;
-    const opxy::i32 arc_span = 124 - coil_offset;
-    const opxy::i32 arc_scale = arc_span * unit / 124;
-    const opxy::i32 left_arc_x = (116 + coil_offset) * unit + 60 * arc_scale;
-    const opxy::i32 right_arc_x = 240 * unit + 60 * arc_scale;
-    place(frame, 0, left_arc_x, 90 * unit, arc_scale, left_shade, opxy::draw::Paint::fill_and_stroke);
-    place(frame, 1, right_arc_x, 90 * unit, arc_scale, right_shade, opxy::draw::Paint::fill_and_stroke);
-    place(frame, 2, left_arc_x, 90 * unit, arc_scale, 1, opxy::draw::Paint::fill_and_stroke);
-    place(frame, 3, right_arc_x, 90 * unit, arc_scale, 2, opxy::draw::Paint::fill_and_stroke);
-    // Static silhouettes are bound nodes so the native retained renderer keeps
-    // them with the animated arcs instead of treating them as loose ornament.
-    place(frame, 4, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 5, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    // The solid post and real SVG circle are individual bound nodes, so they
-    // follow the same Filter-driven transform as their parent coil.
-    place(frame, 6, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 7, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 8, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 9, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    // LFO controls fan out only the five lighter winding strips in Y. The
-    // tower bodies, crowns and terminals above remain Filter-controlled.
-    const opxy::i32 left_winding_spread = input.slots()[6] >> 29;
-    const opxy::i32 right_winding_spread = input.slots()[7] >> 29;
-    place(frame, 10, coil_offset * unit, -2 * left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 11, coil_offset * unit, -left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 12, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 13, coil_offset * unit, left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 14, coil_offset * unit, 2 * left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 15, -coil_offset * unit, -2 * right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 16, -coil_offset * unit, -right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 17, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 18, -coil_offset * unit, right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 19, -coil_offset * unit, 2 * right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 20, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
-    place(frame, 21, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    const opxy::i32 lift = (input.slots()[5] >> 16) * (8 * unit) / 32767;
+    const opxy::i32 detune = input.slots()[3];
+    const opxy::i32 step = 116 - (detune >> 16) * 58 / 32767;
+    const opxy::i32 drop = 6 + (detune >> 16) * 12 / 32767;
+    for (opxy::u32 side = 0; side < 2; ++side) {
+        const opxy::i32 x = 240 * unit + (side ? span : -span) * (unit / 2);
+        waveform(frame.paths[side], phase, input.slots()[side], 3, 116, 0, crush, span, lift, side != 0);
+        waveform(frame.paths[side + 2], phase + (side ? step * 31 : 0),
+                 input.slots()[1], 1, step, drop, crush, span);
+        place(frame, side, x, 85 * unit, unit, side ? right_shade : left_shade, Paint::fill_and_stroke);
+        place(frame, side + 2, x, 85 * unit, unit, side ? 7 : 5, Paint::fill_and_stroke);
+    }
+    tower(frame, 12, dx, lfo_rate, held);
+    tower(frame, 79, -dx, input.slots()[7], held);
 }
 }

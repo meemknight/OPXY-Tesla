@@ -15,7 +15,11 @@ Tesla combines two lookup-table oscillators with a fixed-memory AM path:
 - **Spread** (parameter 6) is a short, slowly moving additive ensemble delay. It broadens a mono sound without adding another stable detune, retains the dry level, and grows to a stronger one-third wet layer at 100%; use the track mixer for actual stereo placement.
 - **LFO Rate** and **LFO Amt** (parameters 7–8) currently move Ampere at block rate; Amount 0 is inert, smaller turns are intentionally more audible, and the curve lifts further near the top for a 25% deeper maximum sweep. The cubic rate curve is very slow near 0 and reaches roughly 12 Hz at 100%. A local disabled compile-time constant in `engine.cpp` retains the clean Filter sweep for future experimentation; it never changes Filter noise.
 
-The display uses only OP-XY’s stock grayscale steps: Ampere is the dark left current (`#646464`), Ground is the light right current (`#CDCDCD`), and both visibly morph from sine through saw to square while joining at the centre as one continuous electrical arc. The left coil uses a near-black `#000000` body with solid `#646464` crown pieces; the right uses a dark `#646464` body with solid `#CDCDCD` crown pieces. A dim secondary Ground current runs beneath them: Detune drops it lower and slows its visual cycle toward octave-down. Spread widens only the main current ribbons by increasing the gap between their two trace edges. Crush makes the animated current visibly stepped. Filter sets the whole towers’ shared spacing; LFO Rate fans out only the five light left windings, and LFO Amount does the same for the right windings.
+The Twin Resonators display joins Ampere and Ground at the center of the
+arc. Filter moves the complete towers, Detune stretches the dimmer trace,
+Crush steps the waveform and Spread lifts the main arc up to 8 pixels. LFO Rate and Amount open
+the seven windings on the left and right respectively. Held notes light
+the tips and move the current. Reduced motion keeps the trace still.
 
 The audio callback uses no allocation, I/O, floating point or platform-specific
 code. Each voice is 2,084 bytes, including a fixed 512-sample ensemble buffer, and the sine lookup table is shared read-only data.
