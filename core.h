@@ -1,5 +1,5 @@
 #pragma once
-#include <opxy/audio.hpp>
+#include <opxy/hardware/AudioFormat.hpp>
 
 namespace tesla {
 // Every voice owns its two oscillator phases, a deterministic noise stream,

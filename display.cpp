@@ -1,5 +1,5 @@
 #include "display.h"
-#include <opxy/q31.hpp>
+#include <opxy/math/Q31.hpp>
 
 namespace tesla {
 inline void display_reset(DisplayState& state) { state.phase = 0; state.lfo_phase = 0; state.header.reset(); }
@@ -89,99 +89,99 @@ inline void tone_caption(char* out, opxy::u32 capacity, opxy::i32 tone) {
     out[at] = 0;
 }
 
-inline void display(DisplayState& state, const opxy::draw::Input& input, Frame& frame) {
+inline void display(DisplayState& state, const opxy::SynthScreenInput& input, Frame& frame) {
     using namespace opxy::draw;
     const char* const titles[8] = {"Ampere", "Ground", "Filter", "Detune", "Crush", "Spread", "LFO Rate", "LFO Amt"};
     char values[8][header_capacity] = {};
     for (opxy::u32 i = 0; i < 8; ++i)
-        header_amount(values[i], header_capacity, input.slots[i]);
-    tone_caption(values[2], header_capacity, input.slots[2]);
+        header_amount(values[i], header_capacity, input.slots()[i]);
+    tone_caption(values[2], header_capacity, input.slots()[2]);
     const opxy::u8 pages[2][4] = {{0, 1, 2, 3}, {4, 5, 6, 7}};
     page_header(state.header, input, frame, titles, values, 22, pages);
 
-    const bool held = input.held_notes > 0 && input.held_notes <= 128;
-    if (!input.reduced_motion && held)
-        state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed, 0, 102)) * 4u) % 3600u;
+    const bool held = input.heldNotes().valueOr(opxy::draw::notes_unavailable) > 0 && input.heldNotes().valueOr(opxy::draw::notes_unavailable) <= 128;
+    if (!input.reducedMotion() && held)
+        state.phase = (state.phase + static_cast<opxy::u32>(clamp(input.elapsed(), 0, 102)) * 4u) % 3600u;
 
     // Follow the engine's cubic rate curve. The display has its own phase;
     // audio LFO phases are per voice and are not available to the UI.
-    const opxy::i32 lfo_rate = input.slots[6];
-    if (!input.reduced_motion && held && lfo_rate) {
+    const opxy::i32 lfo_rate = input.slots()[6];
+    if (!input.reducedMotion() && held && lfo_rate) {
         const opxy::i32 square = opxy::q31::multiply(lfo_rate, lfo_rate);
         const opxy::u32 curve = static_cast<opxy::u32>(opxy::q31::multiply(square, lfo_rate));
         const opxy::u32 increment = 1949u + (curve >> 11) + (curve >> 14);
         // elapsed is Q10 seconds, not milliseconds.
         state.lfo_phase += static_cast<opxy::u32>(static_cast<opxy::i64>(increment)
-            * static_cast<opxy::u32>(clamp(input.elapsed, 0, 102)) * 44100u / 1024u);
+            * static_cast<opxy::u32>(clamp(input.elapsed(), 0, 102)) * 44100u / 1024u);
     }
     const opxy::i32 lfo_angle = static_cast<opxy::i32>((static_cast<opxy::i64>(state.lfo_phase) * 3600u) >> 32);
     const opxy::i32 lfo_level = lfo_rate ? (sine(lfo_angle) + unit) / 2 : 0;
-    const opxy::i32 color_motion = (lfo_level * (input.slots[7] >> 21)) / 1024;
+    const opxy::i32 color_motion = (lfo_level * (input.slots()[7] >> 21)) / 1024;
     const opxy::u32 left_shade = color_motion >= 320 ? 8 : color_motion >= 64 ? 7 : 1;
     const opxy::u32 right_shade = color_motion >= 320 ? 8 : color_motion >= 64 ? 9 : 2;
 
     const opxy::i32 phase = static_cast<opxy::i32>(state.phase);
     // The left scope is Ampere and the right scope is Ground. The right edge
     // starts at Ampere's centre endpoint, making one continuous electric arc.
-    const opxy::i32 crush = input.slots[4];
-    const opxy::i32 spread = input.slots[5];
+    const opxy::i32 crush = input.slots()[4];
+    const opxy::i32 spread = input.slots()[5];
     // Spread widens the two-edge electrical ribbon itself: at high values the
     // upper and lower trace lines visibly separate, like an ensemble current.
     // 4 px at zero, exactly 24 px at maximum Spread.
     const opxy::i32 primary_thickness = 4 + (spread >> 26) * 20 / 31;
-    const opxy::i32 primary_join = waveform(frame.paths[0], phase, input.slots[0],
+    const opxy::i32 primary_join = waveform(frame.paths[0], phase, input.slots()[0],
                                              primary_thickness, 120, 0, crush, 0, false);
-    waveform(frame.paths[1], phase, input.slots[1], primary_thickness, 120, 0,
+    waveform(frame.paths[1], phase, input.slots()[1], primary_thickness, 120, 0,
              crush, primary_join, true);
     // Ground's second oscillator sits beneath the main current. Its cycle
     // length halves and its vertical separation increases toward octave-down.
-    const opxy::i32 secondary_step = 120 - (input.slots[3] >> 25);
-    const opxy::i32 secondary_offset = 8 + (input.slots[3] >> 27);
+    const opxy::i32 secondary_step = 120 - (input.slots()[3] >> 25);
+    const opxy::i32 secondary_offset = 8 + (input.slots()[3] >> 27);
     const opxy::i32 secondary_thickness = 2;
-    const opxy::i32 secondary_join = waveform(frame.paths[2], phase, input.slots[1],
+    const opxy::i32 secondary_join = waveform(frame.paths[2], phase, input.slots()[1],
                                                secondary_thickness, secondary_step, secondary_offset,
                                                crush, 0, false);
-    waveform(frame.paths[3], phase, input.slots[1], secondary_thickness, secondary_step,
+    waveform(frame.paths[3], phase, input.slots()[1], secondary_thickness, secondary_step,
              secondary_offset, crush, secondary_join, true);
     // Blue Ampere and gold Ground meet at the centre with a shared endpoint.
     // Filter also sets their separation: a low setting pulls the coils close;
     // the raw midpoint is neutral; the noisy end sends them further apart.
     // Keep the filter gesture readable without letting the coils dominate the
     // screen: its end-to-end travel is now 60 pixels, centred at raw.
-    const opxy::i32 coil_offset = 30 - (input.slots[2] >> 24) * 60 / 127;
+    const opxy::i32 coil_offset = 30 - (input.slots()[2] >> 24) * 60 / 127;
     const opxy::i32 arc_span = 124 - coil_offset;
     const opxy::i32 arc_scale = arc_span * unit / 124;
     const opxy::i32 left_arc_x = (116 + coil_offset) * unit + 60 * arc_scale;
     const opxy::i32 right_arc_x = 240 * unit + 60 * arc_scale;
-    place(frame, 0, left_arc_x, 90 * unit, arc_scale, left_shade, fill_and_stroke);
-    place(frame, 1, right_arc_x, 90 * unit, arc_scale, right_shade, fill_and_stroke);
-    place(frame, 2, left_arc_x, 90 * unit, arc_scale, 1, fill_and_stroke);
-    place(frame, 3, right_arc_x, 90 * unit, arc_scale, 2, fill_and_stroke);
+    place(frame, 0, left_arc_x, 90 * unit, arc_scale, left_shade, opxy::draw::Paint::fill_and_stroke);
+    place(frame, 1, right_arc_x, 90 * unit, arc_scale, right_shade, opxy::draw::Paint::fill_and_stroke);
+    place(frame, 2, left_arc_x, 90 * unit, arc_scale, 1, opxy::draw::Paint::fill_and_stroke);
+    place(frame, 3, right_arc_x, 90 * unit, arc_scale, 2, opxy::draw::Paint::fill_and_stroke);
     // Static silhouettes are bound nodes so the native retained renderer keeps
     // them with the animated arcs instead of treating them as loose ornament.
-    place(frame, 4, coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 5, -coil_offset * unit, 0, unit, 0, keep);
+    place(frame, 4, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 5, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
     // The solid post and real SVG circle are individual bound nodes, so they
     // follow the same Filter-driven transform as their parent coil.
-    place(frame, 6, coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 7, coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 8, -coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 9, -coil_offset * unit, 0, unit, 0, keep);
+    place(frame, 6, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 7, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 8, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 9, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
     // LFO controls fan out only the five lighter winding strips in Y. The
     // tower bodies, crowns and terminals above remain Filter-controlled.
-    const opxy::i32 left_winding_spread = input.slots[6] >> 29;
-    const opxy::i32 right_winding_spread = input.slots[7] >> 29;
-    place(frame, 10, coil_offset * unit, -2 * left_winding_spread * unit, unit, 0, keep);
-    place(frame, 11, coil_offset * unit, -left_winding_spread * unit, unit, 0, keep);
-    place(frame, 12, coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 13, coil_offset * unit, left_winding_spread * unit, unit, 0, keep);
-    place(frame, 14, coil_offset * unit, 2 * left_winding_spread * unit, unit, 0, keep);
-    place(frame, 15, -coil_offset * unit, -2 * right_winding_spread * unit, unit, 0, keep);
-    place(frame, 16, -coil_offset * unit, -right_winding_spread * unit, unit, 0, keep);
-    place(frame, 17, -coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 18, -coil_offset * unit, right_winding_spread * unit, unit, 0, keep);
-    place(frame, 19, -coil_offset * unit, 2 * right_winding_spread * unit, unit, 0, keep);
-    place(frame, 20, coil_offset * unit, 0, unit, 0, keep);
-    place(frame, 21, -coil_offset * unit, 0, unit, 0, keep);
+    const opxy::i32 left_winding_spread = input.slots()[6] >> 29;
+    const opxy::i32 right_winding_spread = input.slots()[7] >> 29;
+    place(frame, 10, coil_offset * unit, -2 * left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 11, coil_offset * unit, -left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 12, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 13, coil_offset * unit, left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 14, coil_offset * unit, 2 * left_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 15, -coil_offset * unit, -2 * right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 16, -coil_offset * unit, -right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 17, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 18, -coil_offset * unit, right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 19, -coil_offset * unit, 2 * right_winding_spread * unit, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 20, coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
+    place(frame, 21, -coil_offset * unit, 0, unit, 0, opxy::draw::Paint::keep);
 }
 }
